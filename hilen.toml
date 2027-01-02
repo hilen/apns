@@ -3,4 +3,5 @@ name = "apns"
 version = "0.1.0"
 
 [dependencies]
-jwt = { path = "../jwt" }
+jwt = "0.1.5"
+crypto = "1.1.6"

@@ -3,3 +3,11 @@ test the_deployed_apns_key_format_is_wrapped_once {
     expect(apns_key_pem("YWJj") == pem)
     expect(apns_key_pem(pem.clone()) == pem)
 }
+
+test push_response {
+    expect(not response(200, [])?)
+    expect(response(410, `{"reason":"Unregistered"}`.bytes)?)
+    expect(response(400, `{"reason":"BadDeviceToken"}`.bytes)?)
+    expect(response(403, `{"reason":"Forbidden"}`.bytes).is_err)
+    expect(response(500, []).is_err)
+}

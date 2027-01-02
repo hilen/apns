@@ -1,4 +1,18 @@
-import std { json process thread time }
+import std { json thread time }
+
+import C <hilen_desktop.h> {
+    Request {
+        type: struct HilenPost
+        ownership: owned
+        drop: hl_post_drop
+    }
+    hl_https_post(url: Text, headers: Text, body: [U8]) -> Request?
+    hl_post_status Request -> I32
+    hl_post_body Request -> [U8] {
+        length: count
+        ownership: borrowed
+    }
+}
 
 ProviderClaims { iss: Text iat: I64 }
 ProviderToken { token: Text = "" expires: I64 = 0 }
@@ -62,43 +76,35 @@ Client {
         } else {
             "api.push.apple.com"
         }
-        config = [
-            "url = \"https://{host}/3/device/{device_token}\""
-            "header = \"authorization: bearer {token?}\""
-            "header = {json("apns-topic: " + topic)}"
-            "header = \"apns-push-type: alert\""
-            "data-binary = {json(payload)}"
-        ].join("\n")
-        child = Child.launch("curl", ["-q" "--config" "-" "--http2" "--proto" "=https" "--silent" "--max-time" "10" "--write-out" `%{response_code}`],
-            ProcessOptions { unset: ["APNS_KEY" "APNS_KEY_ID" "APNS_TEAM_ID"] })?
-        child.write(config.bytes).await?
-        child.close_input()
-        bytes: [U8] = []
-        while true {
-            part = child.stdout.await?
-            if part.is_empty {
-                break
-            }
-            bytes += part
-        }
-        if child.wait.await? != 0 or bytes.count < 3 {
+        headers = ["authorization: bearer {token?}" "apns-topic: {topic}" "apns-push-type: alert"].join("\n")
+        request = hl_https_post("https://{host}/3/device/{device_token}", headers, payload.bytes) else {
             return Err("APNs connection failed")
         }
-        text = Text.from_bytes(bytes)?
-        status = text.part(text.size - 3, text.size - 1)
-        if status == "200" {
-            return Ok(false)
+        status = hl_post_status(request)
+        while status == 0 {
+            sleep(0.01).await
+            status = hl_post_status(request)
         }
-        error: Result<PushError> = from_json(text.part(0, text.size - 4))
-        error {
-            Ok(value) {
-                if ["BadDeviceToken" "DeviceTokenNotForTopic" "Unregistered"].contains(value.reason) {
-                    return Ok(true)
-                }
-                return Err("APNs {status}: {value.reason}")
-            }
-            Err(_) {}
+        if status < 0 {
+            return Err("APNs connection failed")
         }
-        Err("APNs {status}")
+        response(status, hl_post_body(request))
     }
+}
+
+response(status: I32, body: [U8]) -> Result<Bool> {
+    if status == 200 {
+        return Ok(false)
+    }
+    error: Result<PushError> = from_json(Text.from_bytes(body)?)
+    error {
+        Ok(value) {
+            if ["BadDeviceToken" "DeviceTokenNotForTopic" "Unregistered"].contains(value.reason) {
+                return Ok(true)
+            }
+            return Err("APNs {status}: {value.reason}")
+        }
+        Err(_) {}
+    }
+    Err("APNs {status}")
 }
